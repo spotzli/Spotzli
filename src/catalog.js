@@ -82,9 +82,18 @@ CATALOG.forEach(([c, items]) => items.forEach(([n, i]) => { ICON[n] = i; CATOF[n
 const LOWER = Object.fromEntries(Object.entries(ICON).map(([n, i]) => [n.toLowerCase(), i]));
 
 // Passendes Symbol für einen Artikelnamen (Katalog zuerst, dann Stichwort, sonst leer)
+// Ergebnisse werden gemerkt, damit die Suche pro Name nur einmal läuft
+const MEMO = new Map();
 export function iconFor(name) {
   const n = String(name || '').trim().toLowerCase();
   if (!n) return '';
+  if (MEMO.has(n)) return MEMO.get(n);
+  const r = findIcon(n);
+  if (MEMO.size > 2000) MEMO.clear();
+  MEMO.set(n, r);
+  return r;
+}
+function findIcon(n) {
   if (LOWER[n]) return LOWER[n];
   // längstes passendes Stichwort gewinnt, Wortende bevorzugt („Bergkäse“ → käse)
   let best = '', len = 0;
