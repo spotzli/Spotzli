@@ -374,7 +374,7 @@ function startsOn(ev,d){
 function visible(ev){
   const o=CATS[ev.cat].owner;
   if(o!==S.user&&o!=='both')return false;
-  if(S.filter==='privat')return o===S.user||o==='both';
+  if(S.filter==='privat')return o===S.user;
   if(S.filter==='gemeinsam')return o==='both';
   return true;
 }
