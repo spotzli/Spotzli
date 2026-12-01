@@ -145,29 +145,59 @@ export function createStore({ supabase, householdId, userId, onRemoteChange, onS
     }
   }
 
+  // Gibt true zurück, wenn sich für die App wirklich etwas geändert hat (sonst kein Neuzeichnen)
   function takeRemote(row) {
     if (cache.outbox[row.id]) return false; // lokale Änderung hat Vorrang, bis sie übertragen ist
+    const cur = cache.rows[row.id];
+    const same = cur && cur.visibility === row.visibility && !!cur.deleted === !!row.deleted && stable(cur.data) === stable(row.data);
     cache.rows[row.id] = { kind: row.kind, visibility: row.visibility, data: row.data, deleted: row.deleted, updated_at: row.updated_at };
-    return true;
+    return !same;
   }
 
-  let lastPull = null;
+  // Schnellstart: Stand des letzten Abgleichs wird gespeichert, beim Öffnen werden nur
+  // Änderungen seitdem geholt (mit 2 Min. Überlappung). Einmal pro Tag kommt alles komplett.
+  const FULL_EVERY = 864e5, OVERLAP = 120000, PAGE = 500;
+  let lastPull = cache.lastPull || null;
+  let pulling = false;
   async function pull() {
     if (!navigator.onLine) { status(); return; }
-    let q = supabase.from('items').select('*').eq('household_id', householdId);
-    if (lastPull) q = q.gt('updated_at', lastPull);
-    const { data, error } = await q;
-    if (error) { console.warn(error); status(); return; }
-    let changed = false;
-    for (const row of data) {
-      if (takeRemote(row)) changed = true;
-      if (!lastPull || row.updated_at > lastPull) lastPull = row.updated_at;
+    if (pulling) return;
+    pulling = true;
+    try {
+      const full = !lastPull || !cache.lastFull || Date.now() - cache.lastFull > FULL_EVERY;
+      // seitenweise laden (Supabase liefert begrenzt die Zeilen pro Abfrage)
+      const since = full ? null : new Date(new Date(lastPull).getTime() - OVERLAP).toISOString();
+      const data = [];
+      for (let from = 0; ; from += PAGE) {
+        let q = supabase.from('items').select('*').eq('household_id', householdId);
+        if (since) q = q.gte('updated_at', since);
+        const { data: page, error } = await q.order('updated_at', { ascending: true }).order('id', { ascending: true }).range(from, from + PAGE - 1);
+        if (error) { console.warn(error); return; }
+        data.push(...page);
+        if (page.length < PAGE) break;
+      }
+      let changed = false;
+      for (const row of data) {
+        if (takeRemote(row)) changed = true;
+        if (!lastPull || row.updated_at > lastPull) lastPull = row.updated_at;
+      }
+      if (full) {
+        // Zeilen, die es auf dem Server nicht mehr gibt (oder nicht mehr sichtbar sind), lokal entfernen
+        const seen = new Set(data.map((r) => r.id));
+        for (const [id, r] of Object.entries(cache.rows)) {
+          if (!seen.has(id) && !cache.outbox[id] && !r.deleted) { delete cache.rows[id]; changed = true; }
+        }
+        cache.lastFull = Date.now();
+      }
+      if (!lastPull) lastPull = new Date(0).toISOString();
+      cache.lastPull = lastPull;
+      persist();
+      lastSync = new Date();
+      if (changed) onRemoteChange();
+    } finally {
+      pulling = false;
+      status();
     }
-    if (!lastPull) lastPull = new Date(0).toISOString();
-    persist();
-    lastSync = new Date();
-    status();
-    if (changed) onRemoteChange();
   }
 
   let channel = null;

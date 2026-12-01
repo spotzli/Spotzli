@@ -264,19 +264,41 @@ async function signOut() {
   location.reload();
 }
 
-async function boot() {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session) { showLogin(); return; }
-  const user = session.user;
-  let cached = null;
-  try { cached = JSON.parse(localStorage.getItem(CTX_KEY) || 'null'); } catch (e) { /* egal */ }
-  if (cached && cached.userId !== user.id) cached = null;
+// Gespeicherte Anmeldung direkt aus dem Gerätespeicher lesen (ohne Netz), damit die App sofort starten kann
+function storedUserId() {
+  try {
+    const k = Object.keys(localStorage).find((x) => /^sb-.*-auth-token$/.test(x));
+    const s = k && JSON.parse(localStorage.getItem(k) || 'null');
+    return (s && (s.user?.id || s.currentSession?.user?.id)) || null;
+  } catch (e) { return null; }
+}
+function cachedCtx() {
+  try { return JSON.parse(localStorage.getItem(CTX_KEY) || 'null'); } catch (e) { return null; }
+}
 
+async function boot() {
+  // Schnellstart: Wer auf diesem Gerät schon angemeldet war, sieht sofort die gespeicherten Daten.
+  // Anmeldung prüfen und mit Supabase abgleichen passiert danach im Hintergrund.
+  let cached = cachedCtx();
+  const uidLocal = storedUserId();
+  if (cached && uidLocal && cached.userId === uidLocal && !running) launch(cached);
+
+  const { data: { session }, error: sessErr } = await supabase.auth.getSession();
+  if (!session) {
+    if (running && (sessErr || !navigator.onLine)) return; // nur keine Verbindung: weiter mit dem Gespeicherten
+    if (running) { location.reload(); return; } // wirklich abgemeldet
+    showLogin(); return;
+  }
+  const user = session.user;
+  if (cached && cached.userId !== user.id) {
+    if (running) { localStorage.removeItem(CTX_KEY); location.reload(); return; }
+    cached = null;
+  }
   if (cached && !running) launch(cached); // sofort starten, auch offline
   if (!navigator.onLine) { if (!cached) showLogin(); return; }
   try {
     const ctx = await loadContext(user);
-    if (!ctx) { showSetup(user); return; }
+    if (!ctx) { if (running) { localStorage.removeItem(CTX_KEY); location.reload(); return; } showSetup(user); return; }
     if (!running) launch(ctx);
     else if (ctx.members.length !== cached?.members?.length) location.reload();
   } catch (e) {

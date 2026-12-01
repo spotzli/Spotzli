@@ -656,11 +656,22 @@ function syncExtCats(){
   const v=S.user==='sevi'?'--c-sevi':'--c-her';
   (S.calsubs||[]).forEach(c=>{CATS['ext:'+c.id]={label:c.name||'Kalender',owner:c.vis==='shared'?'both':S.user,v,sym:'📅 ',ext:true}});
 }
-function extEvents(){const out=[];const from=addDays(TODAY,-120),to=addDays(TODAY,400);
+// Abo-Termin-IDs: x<abo>:<uid>:<datum>[T<zeit>]. Serie = alles vor dem Datum, Tag = Serie + Datum (ohne Zeit)
+function extKey(id){const m=/^(.*):(\d{4}-\d{2}-\d{2})(T\d\d:\d\d)?$/.exec(id||'');return m?{series:m[1],day:m[1]+':'+m[2]}:{series:id,day:id}}
+// Bearbeitete Abo-Termine sind normale Spotzi-Termine mit Feld ovOf (ID des Originals). Das Original wird ausgeblendet,
+// bei einer Wiederholung die ganze Serie. "Löschen" merkt sich den Tag in prefs.extHide (pro Person).
+function extHidden(){const day=new Set(S.prefs.extHide||[]),series=new Set();
+  for(const ev of S.events){if(!ev.ovOf)continue;const k=extKey(ev.ovOf);if(ev.repeat&&ev.repeat!=='none')series.add(k.series);else day.add(k.day)}
+  return {day,series}}
+let extMemo={key:null,list:[]};
+function extEvents(){const from=addDays(TODAY,-120),to=addDays(TODAY,400);const keys=[];
   for(const sub of S.calsubs||[]){const c=loadExt(sub.id);const key=c.at+'|'+from;
-    if(c.key!==key){try{c.expanded=expandICS(c.vevents||[],from,to,'x'+sub.id)}catch(e){c.expanded=[]}c.key=key}
-    for(const e of c.expanded)out.push({...e,cat:'ext:'+sub.id,sub:sub.id})}
-  return out}
+    if(c.key!==key){try{c.expanded=expandICS(c.vevents||[],from,to,'x'+sub.id)}catch(e){c.expanded=[]}c.key=key}keys.push(sub.id+'@'+key)}
+  const H=extHidden();const memoKey=keys.join(',')+'#'+[...H.day].join(',')+'#'+[...H.series].join(',');
+  if(extMemo.key===memoKey)return extMemo.list;
+  const out=[];
+  for(const sub of S.calsubs||[]){for(const e of loadExt(sub.id).expanded||[]){const k=extKey(e.id);if(H.day.has(k.day)||H.series.has(k.series))continue;out.push({...e,cat:'ext:'+sub.id,sub:sub.id})}}
+  extMemo={key:memoKey,list:out};return out}
 async function authHeaders(){const{data}=await ctx.supabase.auth.getSession();const t=data?.session?.access_token;return {'Content-Type':'application/json',apikey:SUPABASE_KEY,...(t?{Authorization:'Bearer '+t}:{})}}
 async function fetchSub(sub){
   const c=loadExt(sub.id);
@@ -685,7 +696,8 @@ function openSub(sub){
   <div class="field"><label for="sb-name">Name</label><input class="inp" id="sb-name" value="${esc(f.name)}" placeholder="z. B. Arbeit, Familie"></div>
   <div class="field"><span class="lbl">Wer sieht die Termine?</span><div class="seg vseg"><button type="button" data-sbv="private" aria-pressed="${f.vis!=='shared'}">Nur ich</button><button type="button" data-sbv="shared" aria-pressed="${f.vis==='shared'}">Beide</button></div></div>
   ${c?`<p class="hint">${c.err?'⚠️ '+esc(c.err):c.at?'Zuletzt aktualisiert: '+new Date(c.at).toLocaleString('de-DE',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})+' · '+(c.vevents||[]).length+' Einträge':'Noch nicht geladen'}</p>`:''}
-  <p class="hint">Abonnierte Termine aktualisieren sich automatisch und sind in Spotzi nur zum Ansehen. Ändern kannst du sie im ursprünglichen Kalender.</p>
+  <p class="hint">Abonnierte Termine aktualisieren sich automatisch. Tippst du einen an, kannst du ihn bearbeiten: Spotzi speichert dann deine Version und blendet das Original aus, auch nach jeder Aktualisierung.</p>
+  ${(()=>{const n=(S.prefs.extHide||[]).filter(x=>x.startsWith('x'+f.id+':')).length;return n&&!isNew?`<button class="authswitch small" id="sb-unhide">${n} gelöschte${n===1?'n Termin':' Termine'} wieder anzeigen</button>`:''})()}
   <div class="btns">${isNew?'':'<button class="btn danger" id="sb-del">Entfernen</button>'}<button class="btn primary" id="sb-save">${isNew?'Abonnieren':'Speichern & aktualisieren'}</button></div>`,sh=>{
     const $=q=>sh.querySelector(q);
     sh.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
@@ -695,6 +707,7 @@ function openSub(sub){
       const b=$('#sb-save');b.disabled=true;b.textContent='Wird geladen …';
       try{const n=await fetchSub(f);S.calsubs=S.calsubs||[];const i=S.calsubs.findIndex(x=>x.id===f.id);if(i>=0)S.calsubs[i]=f;else S.calsubs.push(f);save();closeSheet();render();toast(`${f.name}: ${n} Einträge geladen`)}
       catch(e){b.disabled=false;b.textContent=isNew?'Abonnieren':'Speichern & aktualisieren';toast('Konnte nicht geladen werden ('+(e.message||e)+')')}};
+    const uh=$('#sb-unhide');if(uh)uh.onclick=()=>{S.prefs.extHide=(S.prefs.extHide||[]).filter(x=>!x.startsWith('x'+f.id+':'));save();render();uh.remove();toast('Wieder sichtbar')};
     const d=$('#sb-del');if(d)d.onclick=()=>{if(d.dataset.sure){S.calsubs=S.calsubs.filter(x=>x.id!==f.id);try{localStorage.removeItem('spozli-ics-'+f.id)}catch(e){}delete extCache[f.id];save();closeSheet();render();toast('Abo entfernt')}else{d.dataset.sure='1';d.textContent='Wirklich entfernen?'}};
     if(isNew)setTimeout(()=>$('#sb-url').focus(),50);
   });
@@ -884,15 +897,18 @@ function evRow(ev,d,withDate){
 }
 
 let query='';
+// Vorschläge separat, damit beim Tippen nur dieser Teil neu gezeichnet wird (nicht das Eingabefeld)
+function shopSuggest(onList){
+  const q=query.trim().toLowerCase();if(!q)return '';
+  onList=onList||new Set(S.list.map(i=>i.name.toLowerCase()));
+  const hits=[];CATALOG.forEach(([,items])=>items.forEach(([n])=>{if(n.toLowerCase().includes(q))hits.push(n)}));
+  const exact=hits.some(n=>n.toLowerCase()===q);
+  return `<div class="section-title">Vorschläge</div><div class="tiles">${hits.map(n=>tile(n,'',onList.has(n.toLowerCase())?'catalog on':'catalog',`data-add="${esc(n)}"`)).join('')}${exact?'':tile(query.trim(),'eigener Artikel','catalog',`data-add="${esc(query.trim())}"`)}</div>`;
+}
 function renderShop(){
   const onList=new Set(S.list.map(i=>i.name.toLowerCase()));
-  const q=query.trim().toLowerCase();
-  let h=`<form class="search" id="addform"><input id="q" placeholder="Was braucht ihr?" autocomplete="off" value="${esc(query)}" aria-label="Artikel suchen oder hinzufügen"><button type="submit">Hinzufügen</button></form>`;
-  if(q){
-    const hits=[];CATALOG.forEach(([,items])=>items.forEach(([n])=>{if(n.toLowerCase().includes(q))hits.push(n)}));
-    const exact=hits.some(n=>n.toLowerCase()===q);
-    h+=`<div class="section-title">Vorschläge</div><div class="tiles">${hits.map(n=>tile(n,'',onList.has(n.toLowerCase())?'catalog on':'catalog',`data-add="${esc(n)}"`)).join('')}${exact?'':tile(query.trim(),'eigener Artikel','catalog',`data-add="${esc(query.trim())}"`)}</div>`;
-  }
+  let h=`<form class="search" id="addform"><input id="q" placeholder="Was braucht ihr?" autocomplete="off" enterkeyhint="done" value="${esc(query)}" aria-label="Artikel suchen oder hinzufügen"><button type="submit">Hinzufügen</button></form>`;
+  h+=`<div id="shopsug">${shopSuggest(onList)}</div>`;
   h+=`<div class="section-title">Auf der Liste<span>${S.list.length} Artikel</span></div>`;
   h+=S.list.length?`<div class="tiles">${S.list.map(i=>tile(i.name,i.spec,'',`data-item="${i.id}"`,i.by)).join('')}</div><p class="hint">Antippen = gekauft. Lange drücken = Angabe wie „2 l“ oder „Bio“ ergänzen.</p>`:`<div class="empty">Alles erledigt. Tippe unten auf einen Artikel oder suche oben.</div>`;
   const rec=S.recent.filter(n=>!onList.has(n.toLowerCase()));
@@ -933,8 +949,8 @@ function openDetail(id,d){
   if(ev.ext){const c=CATS[ev.cat]||{label:'Kalender',v:'--muted',sym:''};
     openSheet(`<h3>${esc(T(ev,d))}</h3><dl class="kv"><dt>Wann</dt><dd>${ev.endDate?fmtDay(ev.date)+(ev.allday?'':', '+ev.time+' Uhr')+' bis '+fmtDay(ev.endDate)+(ev.allday?'':', '+ev.end+' Uhr'):fmtDay(ev.date)+(ev.allday?', ganztägig':', '+ev.time+(ev.end?'–'+ev.end:'')+' Uhr')}</dd>
      <dt>Kalender</dt><dd><span class="tag" style="--cat:var(${c.v})">📅 ${esc(c.label)}</span></dd>${ev.loc?`<dt>Ort</dt><dd>${esc(ev.loc)}</dd>`:''}<dt>Sichtbar für</dt><dd>${c.owner==='both'?USERS.sevi.name+' und '+USERS.sie.name:'Nur dich'}</dd></dl>
-     <p class="hint">Abonnierter Termin, nur zum Ansehen. Ändern kannst du ihn im ursprünglichen Kalender.</p>
-     <div class="btns">${FEAT().countdown?'<button class="btn" id="mkcd">⏳ Countdown</button>':''}<button class="btn primary" id="ok">Fertig</button></div>`,s=>{s.querySelector('#ok').onclick=closeSheet;const m=s.querySelector('#mkcd');if(m)m.onclick=()=>openCountdown(null,{title:ev.title,date:ev.date,icon:ev.kind==='bday'?'🎂':'⏳',vis:c.owner==='both'?'shared':'private'})});return}
+     <p class="hint">Aus einem abonnierten Kalender. Beim Bearbeiten speichert Spotzi deine Version als eigenen Termin (mit Erinnerungen) und blendet das Original aus. Sie bleibt auch erhalten, wenn sich das Abo aktualisiert.</p>
+     <div class="btns">${FEAT().countdown?'<button class="btn" id="mkcd">⏳ Countdown</button>':''}<button class="btn" id="ok">Fertig</button><button class="btn primary" id="xedit">Bearbeiten</button></div>`,s=>{s.querySelector('#ok').onclick=closeSheet;s.querySelector('#xedit').onclick=()=>editExt(ev);const m=s.querySelector('#mkcd');if(m)m.onclick=()=>openCountdown(null,{title:ev.title,date:ev.date,icon:ev.kind==='bday'?'🎂':'⏳',vis:c.owner==='both'?'shared':'private'})});return}
   const c=CATS[ev.cat];const st=startOf(ev,startOfOcc(ev,d));
   const rems=[...ev.rems].sort((a,b)=>b-a).map(m=>`<div class="rem"><span>${remLabel(m)}</span><small>${fmtShort(new Date(st-m*6e4))}</small></div>`).join('')||'<div class="who">Keine Erinnerung</div>';
   openSheet(`<h3>${esc(T(ev,d))}</h3>
@@ -945,7 +961,7 @@ function openDetail(id,d){
   <dt>Erinnert wird</dt><dd>${remindees(ev.cat)}${CATS[ev.cat].owner==='both'?' (beide per Push)':''}</dd>
   <dt>Nachhaken</dt><dd>${NAG[ev.nag]}</dd>
   ${ev.note?`<dt>Notiz</dt><dd>${esc(ev.note)}</dd>`:''}
-  <dt>Eingetragen</dt><dd>von ${USERS[ev.by].name}</dd></dl>
+  <dt>Eingetragen</dt><dd>von ${USERS[ev.by].name}</dd>${ev.ovOf?`<dt>Quelle</dt><dd>📅 Abo „${esc(ev.ovName||'Kalender')}“ (bearbeitet)</dd>`:''}</dl>
   <div class="field"><span class="lbl">Erinnerungen</span><div class="rems">${rems}</div></div>
   <div class="btns"><button class="btn" id="test">Erinnerung testen</button>${FEAT().countdown?'<button class="btn" id="mkcd">⏳ Countdown</button>':''}<button class="btn primary" id="edit">Bearbeiten</button></div>`,s=>{
     s.querySelector('#edit').onclick=()=>openForm(ev);
@@ -954,13 +970,21 @@ function openDetail(id,d){
   });
 }
 
+// Abo-Termin bearbeiten: als neuer, eigener Termin vorbefüllt (ovOf = Original)
+function editExt(ev){
+  const sub=(S.calsubs||[]).find(x=>x.id===ev.sub);const bd=ev.kind==='bday';
+  openForm(null,{from:{title:ev.title,kind:bd?'bday':'event',year:ev.year||null,date:ev.date,endDate:ev.endDate||null,
+    time:ev.allday?'12:00':ev.time,end:ev.allday?null:ev.end,allday:!!ev.allday,repeat:bd?'yearly':'none',rems:bd?[10080,0]:ev.allday?[]:[S.defRem],
+    note:ev.loc||'',cat:sub&&sub.vis==='shared'?'gemeinsam':PICK[S.user][0][0],ovOf:ev.id,ovSub:ev.sub,ovName:sub?sub.name:''}});
+}
 function openForm(ev,preset){
   const isNew=!ev;
-  const f=ev?JSON.parse(JSON.stringify(ev)):{id:uid(),title:'',cat:PICK[S.user][0][0],date:(preset&&preset.date)||S.sel,time:(preset&&preset.time)||'12:00',allday:false,repeat:'none',rems:[S.defRem],nag:0,note:'',by:S.user};
+  const f=ev?JSON.parse(JSON.stringify(ev)):{id:uid(),title:'',cat:PICK[S.user][0][0],date:(preset&&preset.date)||S.sel,time:(preset&&preset.time)||'12:00',allday:false,repeat:'none',rems:[S.defRem],nag:0,note:'',by:S.user,...((preset&&preset.from)||{})};
   if(f.allday&&!f.time)f.time='12:00';
   if(!f.end)f.end=fromMin(toMin(f.time)+S.prefs.defDur);
   const picks=[...PICK[S.user]];if(!picks.some(p=>p[0]===f.cat))picks.push([f.cat,CATS[f.cat].label]);
-  openSheet(`<h3>${isNew?'Neuer Termin':'Termin bearbeiten'}</h3>
+  openSheet(`<h3>${isNew&&!f.ovOf?'Neuer Termin':'Termin bearbeiten'}</h3>
+  ${f.ovOf?`<p class="hint">📅 Aus dem Abo „${esc(f.ovName||'Kalender')}“. Deine Version ersetzt das Original in Spotzi. Wählst du eine Wiederholung, ersetzt sie die ganze Serie aus dem Abo.</p>`:''}
   <div class="seg vseg" id="f-kind" role="group" aria-label="Art">${[['event','Termin'],['bday','Geburtstag'],['anniv','Jahrestag']].map(([k,l])=>`<button type="button" data-kind="${k}" aria-pressed="${(f.kind||'event')===k}">${l}</button>`).join('')}</div>
   <div class="field"><label for="f-title" id="f-title-l">Titel</label><input class="inp" id="f-title" placeholder="Neuer Termin" value="${esc(f.title)}"></div>
   <div class="field"><span class="lbl">Für wen</span><div class="catpick" id="f-cat">${picks.map(([k,l])=>`<button type="button" data-cat="${k}" style="--cat:var(${CATS[k].v})" aria-pressed="${f.cat===k}">${l}</button>`).join('')}</div></div>
@@ -974,7 +998,7 @@ function openForm(ev,preset){
   <div class="field"><label for="f-nag">Erneut erinnern (wie oft)</label><select class="inp" id="f-nag">${Object.entries(NAG).map(([k,l])=>`<option value="${k}"${String(f.nag)===k?' selected':''}>${l}</option>`).join('')}</select></div>
   <div class="who" id="f-who"></div>
   <div class="field" style="margin-top:14px"><label for="f-note">Notiz</label><textarea class="inp" id="f-note" rows="2" placeholder="Optional">${esc(f.note)}</textarea></div>
-  <div class="btns">${isNew?'':'<button class="btn danger" id="f-del">Löschen</button>'}<button class="btn primary" id="f-save">Speichern</button></div>`,s=>{
+  <div class="btns">${isNew&&!f.ovOf?'':'<button class="btn danger" id="f-del">Löschen</button>'}${!isNew&&f.ovOf?'<button class="btn" id="f-orig">Original</button>':''}<button class="btn primary" id="f-save">Speichern</button></div>`,s=>{
     const $=q=>s.querySelector(q);
     const drawRems=()=>{
       f.rems=[...new Set(f.rems)].sort((a,b)=>b-a);
@@ -1008,8 +1032,15 @@ function openForm(ev,preset){
       S.sel=f.date;S.month=f.date.slice(0,7);save();closeSheet();render();const other=USERS[S.user==='sevi'?'sie':'sevi'].name;toast(CATS[f.cat].owner==='both'?(isNew?'Gespeichert, '+other+' bekommt eine Push':'Gespeichert, '+other+' sieht die Änderung'):(isNew?'Termin gespeichert':'Änderungen gespeichert'));
     };
     const del=$('#f-del');if(del)del.onclick=()=>{
-      if(del.dataset.sure){S.events=S.events.filter(x=>x.id!==f.id);save();closeSheet();render();toast('Termin gelöscht')}
+      if(del.dataset.sure){S.events=S.events.filter(x=>x.id!==f.id);
+        // Abo-Termin: auch das Original ausblenden, sonst wäre er gleich wieder da
+        if(f.ovOf){const k=extKey(f.ovOf).day;const keep=(S.prefs.extHide||[]).filter(x=>{const m=/(\d{4}-\d{2}-\d{2})$/.exec(x);return !m||m[1]>=addDays(TODAY,-130)});S.prefs.extHide=[...new Set([...keep,k])]}
+        save();closeSheet();render();toast('Termin gelöscht')}
       else{del.dataset.sure='1';del.textContent='Wirklich löschen?'}
+    };
+    const orig=$('#f-orig');if(orig)orig.onclick=()=>{
+      if(orig.dataset.sure){S.events=S.events.filter(x=>x.id!==f.id);save();closeSheet();render();toast('Original aus dem Abo wiederhergestellt')}
+      else{orig.dataset.sure='1';orig.textContent='Original zurück?'}
     };
     if(isNew)setTimeout(()=>$('#f-title').focus(),50);
   });
@@ -1276,15 +1307,18 @@ app.addEventListener('click',e=>{
   if(t.dataset.filter){S.filter=t.dataset.filter;save();render();return}
   if(t.dataset.ev){openDetail(t.dataset.ev,t.dataset.d);return}
   if(t.dataset.item){if(lpFired){lpFired=false;return}buy(t.dataset.item,t);return}
-  if(t.dataset.add!==undefined){addItem(t.dataset.add);query='';return}
+  if(t.dataset.add!==undefined){query='';clearTimeout(sugT);addItem(t.dataset.add);return}
 });
 app.addEventListener('change',e=>{if(e.target.id==='mtime'){S.prefs.mtime=e.target.value||'07:30';save();toast('Morgen-Übersicht um '+S.prefs.mtime+' Uhr')}
   if(e.target.id==='defrem'){S.defRem=+e.target.value;save();toast('Standard: '+remLabel(S.defRem))}
   const wk={'w-every':['every',Number],'w-from':['from',String],'w-to':['to',String],'w-goal':['goal',Number]}[e.target.id];
   if(wk&&e.target.value){S.prefs.water={...WATER_DEF,...S.prefs.water,[wk[0]]:wk[1](e.target.value)};save();toast('Gespeichert')}});
 app.addEventListener('submit',e=>{if(e.target.id==='tadd'){e.preventDefault();const v=document.getElementById('tq').value.trim();if(!v)return;const nt={id:uid(),title:v,scope:'privat',by:S.user,assignee:S.user,due:null,time:null,remind:null,remindAt:null,repeat:'none',note:'',done:false};S.todos.push(nt);save();render();document.getElementById('tq').blur();askRemind(nt);return}
-  if(e.target.id==='addform'){e.preventDefault();const v=document.getElementById('q').value;query='';addItem(v)}});
-app.addEventListener('input',e=>{if(e.target.id==='q'){query=e.target.value;const pos=e.target.selectionStart;render();const q=document.getElementById('q');q.focus();q.setSelectionRange(pos,pos)}});
+  if(e.target.id==='addform'){e.preventDefault();const v=document.getElementById('q').value;query='';clearTimeout(sugT);addItem(v);const q=document.getElementById('q');if(q&&v.trim())q.focus()}});
+// Einkaufsliste: beim Tippen nichts neu aufbauen. Erst wenn eine kurze Pause entsteht (Wort fertig),
+// werden Vorschläge und Symbol gesucht. Das Eingabefeld selbst bleibt unangetastet, so geht kein Buchstabe verloren.
+let sugT=null;
+app.addEventListener('input',e=>{if(e.target.id==='q'){query=e.target.value;clearTimeout(sugT);sugT=setTimeout(()=>{const el=document.getElementById('shopsug');if(el)el.innerHTML=shopSuggest()},query.trim()?350:0)}});
 document.querySelectorAll('nav.tabs [data-tab]').forEach(b=>b.onclick=()=>{S.tab=b.dataset.tab;save();render();window.scrollTo(0,0)});
 fab.onclick=()=>S.tab==='habits'?openHabit(null):S.tab==='todo'?openTodo(null):S.tab==='house'?openChore(null):openForm(null);
 function scrollGrid(){const g=document.getElementById('gbody');if(g)g.scrollTop=S.prefs.dayStart*48}
