@@ -413,6 +413,7 @@ async function fetchIcs(raw: string) {
 
 // ---------- Spotzi als Kalender-Abo (Apple Kalender, Outlook, Google) ----------
 // Enthält NIE die privaten Termine anderer: nur eigene + gemeinsame (+ Filmen, die nur Sevi hat).
+// c=privat|gemeinsam|filmen: nur diese Kategorie (eigener Link pro Kategorie, damit Outlook je eine Farbe geben kann).
 const icsEsc = (s: string) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
 const icsDate = (d: string) => d.replace(/-/g, '');
 const icsDT = (d: string, hm: string) => icsDate(d) + 'T' + hm.replace(':', '') + '00';
@@ -452,7 +453,8 @@ function utcDT(d: string, hm: string, tz: string) {
   const t = new Date(guess.getTime() - tzOffMin(tz, new Date(guess.getTime() - tzOffMin(tz, guess) * 6e4)) * 6e4);
   return t.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
 }
-async function feed(token: string) {
+async function feed(token: string, only = '') {
+  if (!FEED_CATS[only]) only = '';
   if (!token || token.length < 16) return null;
   const [pr] = await sql`select owner_id, household_id, data from public.items where kind = 'prefs' and not deleted and data->'prefs'->>'feedToken' = ${token} limit 1`;
   if (!pr) return null;
@@ -465,7 +467,7 @@ async function feed(token: string) {
   const vtz = vtimezone(tz);
   const rows = await sql`select id, owner_id, visibility, data from public.items where household_id = ${pr.household_id} and kind = 'event' and not deleted and (visibility = 'shared' or owner_id = ${pr.owner_id})`;
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const calName = `Spotzi${me ? ' (' + me + ')' : ''}`;
+  const calName = only ? `Spotzi ${only === 'privat' && me ? 'Privat (' + me + ')' : FEED_CATS[only]}` : `Spotzi${me ? ' (' + me + ')' : ''}`;
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Spotzi//Spotzi Kalender//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     fold(`X-WR-CALNAME:${icsEsc(calName)}`), `X-WR-TIMEZONE:${tz}`, 'X-PUBLISHED-TTL:PT1H', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H'];
   if (vtz) L.push(...vtz);
@@ -476,6 +478,7 @@ async function feed(token: string) {
     const ev = r.data || {};
     if (!ev.date || !/^\d{4}-\d{2}-\d{2}$/.test(ev.date)) continue;
     const c = feedCat(ev);
+    if (only && c !== only) continue;
     const sym = c === 'filmen' ? '🎬 ' : c === 'gemeinsam' ? '♥ ' : '';
     const title = ev.kind === 'bday' ? `🎂 ${ev.title}` : ev.kind === 'anniv' ? `💍 ${ev.title}` : sym + (ev.title || 'Termin');
     L.push('BEGIN:VEVENT', `UID:${r.id}@spozli`, `DTSTAMP:${stamp}`, fold(`SUMMARY:${icsEsc(title)}`));
@@ -508,7 +511,7 @@ Deno.serve(async (req) => {
     const action = url.searchParams.get('action') || body.action;
     if (action === 'vapid') return json({ key: (await vapid()).pub });
     if (action === 'feed') {
-      const ics = await feed(url.searchParams.get('t') || '');
+      const ics = await feed(url.searchParams.get('t') || '', (url.searchParams.get('c') || '').toLowerCase());
       if (!ics) return new Response('Nicht gefunden', { status: 404, headers: CORS });
       const h = { ...CORS, 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="spotzi.ics"', 'Cache-Control': 'no-cache, max-age=0' };
       return new Response(req.method === 'HEAD' ? null : ics, { headers: h });
