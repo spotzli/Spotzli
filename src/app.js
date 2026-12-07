@@ -729,8 +729,9 @@ function openImport(){
   });
 }
 /* ---------- Spotzi im Apple Kalender (Abo-Link) ---------- */
-const feedHttps=()=>S.prefs.feedToken?FN_URL+'?action=feed&t='+S.prefs.feedToken:null;
-const feedUrl=()=>S.prefs.feedToken?feedHttps().replace(/^https:/,'webcal:'):null;
+const feedHttps=c=>S.prefs.feedToken?FN_URL+'?action=feed&t='+S.prefs.feedToken+(c?'&c='+c:''):null;
+const feedUrl=c=>S.prefs.feedToken?feedHttps(c).replace(/^https:/,'webcal:'):null;
+const feedCats=()=>[...(S.user==='sevi'&&ctx.filmen?[['filmen','Filmen 🎬','--c-film']]:[]),['privat','Privat ('+USERS[S.user].name+')',S.user==='sevi'?'--c-sevi':'--c-her'],['gemeinsam','Gemeinsam ♥','--c-both']];
 const newToken=()=>[...crypto.getRandomValues(new Uint8Array(18))].map(b=>b.toString(16).padStart(2,'0')).join('');
 function remRow(r){
   const c=CATS[r.ev.cat];const isToday=iso(r.t)===TODAY,isTom=iso(r.t)===addDays(TODAY,1);
@@ -1094,20 +1095,18 @@ function openSettings(){
    <div class="setting"><div><span>Kalender abonnieren</span><div class="hint" style="margin:0">Google, iCloud, Outlook … per Link, aktualisiert sich automatisch</div></div><button class="today-btn" id="sub-new">+ Abo</button></div>
    <div class="setting"><div><span>Datei importieren</span><div class="hint" style="margin:0">Einmalig aus einer .ics-Datei übernehmen</div></div><button class="today-btn" id="imp">Import</button></div></div>
   <div class="sgroup">Spotzi in iPhone-Kalender &amp; Outlook</div><div class="card">
-   ${feedUrl()?`<div class="setting col"><span>iPhone-Kalender</span><div class="feedurl">${esc(feedUrl())}</div>
-    <div class="btns" style="margin-top:6px"><a class="btn primary" href="${esc(feedUrl())}">Im Kalender abonnieren</a><button class="btn" data-feedcopy="all">Link kopieren</button></div></div>
-    <div class="setting col"><span>Outlook</span>
-     <div class="hint" style="margin:2px 0 6px">Gleicher Link: kopieren und in Outlook als Internetkalender abonnieren. Gemeinsame Termine erkennst du am ♥, Filmen am 🎬.</div>
-     <div class="btns"><button class="btn" data-feedcopy="1">Link für Outlook kopieren</button></div>
+   ${feedUrl()?`<div class="setting col"><span>Ein Link pro Bereich</span>
+     <div class="hint" style="margin:2px 0 6px">Abonniere jeden Link einzeln und gib ihm im Kalender die passende Farbe (${S.user==='sevi'&&ctx.filmen?'Filmen orange, ':''}Privat ${S.user==='sevi'?'blau':'pink'}, Gemeinsam grün).</div>
+     ${feedCats().map(([k,l,v])=>`<div class="setting" style="padding:6px 0;gap:6px"><span class="tag" style="--cat:var(${v});font-size:14px;color:var(--ink)">${esc(l)}</span><span style="display:flex;gap:6px"><a class="today-btn" href="${esc(feedUrl(k))}">iPhone</a><button class="today-btn" data-feedcopy="${k}">Kopieren</button></span></div>`).join('')}
      <details class="cat" style="margin-top:6px"><summary>So geht's in Outlook</summary><ol class="hint" style="margin:6px 0 0;padding-left:20px">
-      <li>„Link für Outlook kopieren“ antippen.</li>
+      <li>Beim gewünschten Bereich „Kopieren“ antippen.</li>
       <li><b>Outlook im Web / neues Outlook:</b> Kalender → „Kalender hinzufügen“ → „Aus dem Internet abonnieren“ → Link einfügen, Namen geben → „Importieren“.</li>
       <li><b>Outlook klassisch (Windows):</b> Kalender → „Kalender hinzufügen“ → „Aus dem Internet …“ → Link einfügen → OK.</li>
       <li><b>Outlook am Mac:</b> Datei → Neu → „Kalenderabonnement“ → Link einfügen.</li>
-      <li>Farbe für den ganzen Kalender: Rechtsklick auf den Kalender → „Farbe“.</li>
+      <li>Farbe: Rechtsklick auf den Kalender → „Farbe“. Für jeden Bereich wiederholen.</li>
      </ol><p class="hint" style="margin:6px 0 0">Outlook holt Abos nur alle paar Stunden neu. Neue oder geänderte Termine erscheinen dort darum mit Verzögerung. Termine sind in Outlook nur zum Ansehen.</p></details></div>
-    <button class="more" id="feed-new" style="margin-top:6px">Neuen Link erzeugen (alter wird ungültig)</button>`:`<div class="setting"><div><span>Spotzi-Termine in anderen Kalendern</span><div class="hint" style="margin:0">Als Abo im iPhone-Kalender oder in Outlook (nur lesen)</div></div><button class="today-btn" id="feed-new">Link erstellen</button></div>`}
-   <p class="hint" style="margin:6px 2px 2px">Enthält deine eigenen und alle gemeinsamen Termine, egal wer sie eingetragen hat. Private Termine von ${esc(USERS[S.user==='sevi'?'sie':'sevi'].name)} sind nie dabei. Teile den Link mit niemandem. Der iPhone-Kalender aktualisiert das Abo selbst (Einstellungen → Kalender → Accounts → Abrufen).</p></div>`:''}
+    <button class="more" id="feed-new" style="margin-top:6px">Neue Links erzeugen (alte werden ungültig)</button>`:`<div class="setting"><div><span>Spotzi-Termine in anderen Kalendern</span><div class="hint" style="margin:0">Als Abo im iPhone-Kalender oder in Outlook (nur lesen)</div></div><button class="today-btn" id="feed-new">Links erstellen</button></div>`}
+   <p class="hint" style="margin:6px 2px 2px">Enthält deine eigenen und alle gemeinsamen Termine, egal wer sie eingetragen hat. Private Termine von ${esc(USERS[S.user==='sevi'?'sie':'sevi'].name)} sind nie dabei. Teile den Link mit niemandem. Der iPhone-Kalender aktualisiert die Abos selbst (Einstellungen → Kalender → Accounts → Abrufen).</p></div>`:''}
   <div class="sgroup">Kalender</div><div class="card">
    <div class="setting"><label for="s-ws">Erster Wochentag</label>${sel('s-ws',[[1,'Montag'],[0,'Sonntag']],P.weekStart)}</div>
    <div class="setting"><label for="s-view">Standardansicht</label>${sel('s-view',[['agenda','Liste'],['day','Tag'],['3day','3 Tage'],['month','Monat']],P.defView)}</div>
@@ -1143,8 +1142,8 @@ function openSettings(){
       if(b.id==='imp'){openImport();return}
       if(b.id==='s-twtest'){tryScheme(`twint-issuer${twintN()}://`);return}
       if(b.id==='s-twsetup'){openTwintSetup(openSettings);return}
-      if(b.id==='feed-new'){P.feedToken=newToken();upd();toast('Abo-Link erstellt');return}
-      if(b.dataset.feedcopy){const u=feedHttps();navigator.clipboard?.writeText(u).then(()=>toast('Link kopiert'),()=>toast(u));return}
+      if(b.id==='feed-new'){P.feedToken=newToken();upd();toast('Abo-Links erstellt');return}
+      if(b.dataset.feedcopy){const u=feedHttps(b.dataset.feedcopy);navigator.clipboard?.writeText(u).then(()=>toast('Link kopiert'),()=>toast(u));return}
       if(b.dataset.dacc!==undefined){setD({accent:b.dataset.dacc||null});return}
       if(b.dataset.dgrad){setD({grad:b.dataset.dgrad});return}
       if(b.dataset.dbg){const k=b.dataset.dbg;if(k==='photo'&&!media.photo){sh.querySelector('#d-file').click();return}if(k==='mood'&&!media.mood.length){sh.querySelector('#d-mfile').click();return}setD({bg:k});return}
