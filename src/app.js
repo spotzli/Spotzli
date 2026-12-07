@@ -732,6 +732,7 @@ function openImport(){
 const feedHttps=c=>S.prefs.feedToken?FN_URL+'?action=feed&t='+S.prefs.feedToken+(c?'&c='+c:''):null;
 const feedUrl=c=>S.prefs.feedToken?feedHttps(c).replace(/^https:/,'webcal:'):null;
 const olUrl=(c,l,biz)=>`https://outlook.${biz?'office':'live'}.com/calendar/0/addfromweb?url=${encodeURIComponent(feedHttps(c))}&name=${encodeURIComponent('Spotzi '+l)}`;
+const gUrl=c=>'https://calendar.google.com/calendar/r?cid='+encodeURIComponent(feedUrl(c));
 const feedCats=()=>[...(S.user==='sevi'&&ctx.filmen?[['filmen','Filmen 🎬','--c-film']]:[]),['privat','Privat ('+USERS[S.user].name+')',S.user==='sevi'?'--c-sevi':'--c-her'],['gemeinsam','Gemeinsam ♥','--c-both']];
 const newToken=()=>[...crypto.getRandomValues(new Uint8Array(18))].map(b=>b.toString(16).padStart(2,'0')).join('');
 function remRow(r){
@@ -1095,11 +1096,11 @@ function openSettings(){
    ${(S.calsubs||[]).map(c=>{const x=loadExt(c.id);return `<div class="setting"><span class="tag" style="--cat:var(${S.user==='sevi'?'--c-sevi':'--c-her'});font-size:14px;color:var(--ink)">📅 ${esc(c.name)}${c.vis==='shared'?' · Beide':''}${x.err?' ⚠️':''}</span><button class="today-btn" data-sub="${c.id}">Bearbeiten</button></div>`}).join('')}
    <div class="setting"><div><span>Kalender abonnieren</span><div class="hint" style="margin:0">Google, iCloud, Outlook … per Link, aktualisiert sich automatisch</div></div><button class="today-btn" id="sub-new">+ Abo</button></div>
    <div class="setting"><div><span>Datei importieren</span><div class="hint" style="margin:0">Einmalig aus einer .ics-Datei übernehmen</div></div><button class="today-btn" id="imp">Import</button></div></div>
-  <div class="sgroup">Spotzi in iPhone-Kalender &amp; Outlook</div><div class="card">
+  <div class="sgroup">Spotzi in iPhone-Kalender, Outlook &amp; Google</div><div class="card">
    ${feedUrl()?`<div class="setting col"><span>Ein Link pro Bereich</span>
      <div class="hint" style="margin:2px 0 6px">Abonniere jeden Link einzeln und gib ihm im Kalender die passende Farbe (${S.user==='sevi'&&ctx.filmen?'Filmen orange, ':''}Privat ${S.user==='sevi'?'blau':'pink'}, Gemeinsam grün).</div>
      ${feedCats().map(([k,l,v])=>`<div class="setting col" style="padding:8px 0;gap:6px"><span class="tag" style="--cat:var(${v});font-size:14px;color:var(--ink)">${esc(l)}</span>
-      <div class="btns" style="flex-wrap:wrap;gap:6px"><a class="btn primary" target="_blank" rel="noopener" href="${esc(olUrl(k,l))}">In Outlook abonnieren</a><a class="btn" href="${esc(feedUrl(k))}">Im iPhone-Kalender abonnieren</a></div>
+      <div class="btns" style="flex-wrap:wrap;gap:6px"><a class="btn primary" target="_blank" rel="noopener" href="${esc(olUrl(k,l))}">In Outlook abonnieren</a><a class="btn" href="${esc(feedUrl(k))}">Im iPhone-Kalender abonnieren</a><a class="btn" target="_blank" rel="noopener" href="${esc(gUrl(k))}">In Google Kalender abonnieren</a></div>
       <div style="display:flex;gap:12px;flex-wrap:wrap"><a class="more" target="_blank" rel="noopener" href="${esc(olUrl(k,l,1))}">Outlook mit Firmen-/Schulkonto</a><button class="more" data-feedcopy="${k}">Link kopieren</button></div></div>`).join('')}
      <details class="cat" style="margin-top:6px"><summary>So geht's in Outlook</summary><ol class="hint" style="margin:6px 0 0;padding-left:20px">
       <li><b>Am einfachsten:</b> „In Outlook abonnieren“ antippen, bei Outlook anmelden, dann unten „Importieren“. Trotz des Namens ist das ein Abo, das sich selbst aktualisiert. Für ein Firmen- oder Schulkonto „Outlook mit Firmen-/Schulkonto“ nehmen.</li>
@@ -1108,7 +1109,12 @@ function openSettings(){
       <li><b>Outlook klassisch (Windows):</b> Kalender → „Kalender hinzufügen“ → „Aus dem Internet …“ → Link einfügen → OK.</li>
       <li><b>Outlook am Mac:</b> Datei → Neu → „Kalenderabonnement“ → Link einfügen.</li>
       <li>Farbe: Rechtsklick auf den Kalender → „Farbe“. Für jeden Bereich wiederholen.</li>
-     </ol><p class="hint" style="margin:6px 0 0">Outlook holt Abos nur alle paar Stunden neu. Neue oder geänderte Termine erscheinen dort darum mit Verzögerung. Termine sind in Outlook nur zum Ansehen.</p></details></div>
+     </ol><p class="hint" style="margin:6px 0 0">Outlook holt Abos nur alle paar Stunden neu. Neue oder geänderte Termine erscheinen dort darum mit Verzögerung. Termine sind in Outlook nur zum Ansehen.</p></details>
+     <details class="cat" style="margin-top:6px"><summary>So geht's in Google Kalender</summary><ol class="hint" style="margin:6px 0 0;padding-left:20px">
+      <li>„In Google Kalender abonnieren“ antippen, mit deinem Google-Konto anmelden, dann „Hinzufügen“ bestätigen.</li>
+      <li>Klappt das nicht: „Link kopieren“, dann am Computer in Google Kalender links bei „Weitere Kalender“ auf + → „Per URL“ → Link einfügen → „Kalender hinzufügen“.</li>
+      <li>Farbe: in der Liste links beim Kalender auf ⋮ → Farbe wählen. Für jeden Bereich einmal.</li>
+     </ol><p class="hint" style="margin:6px 0 0">Google holt Abos nur selten neu (oft erst nach 8 bis 24 Stunden). Neue Termine erscheinen dort darum stark verzögert. Auf dem Handy erscheint der Kalender in der Google-App erst, wenn er unter Einstellungen dort eingeschaltet ist.</p></details></div>
     <button class="more" id="feed-new" style="margin-top:6px">Neue Links erzeugen (alte werden ungültig)</button>`:`<div class="setting"><div><span>Spotzi-Termine in anderen Kalendern</span><div class="hint" style="margin:0">Als Abo im iPhone-Kalender oder in Outlook (nur lesen)</div></div><button class="today-btn" id="feed-new">Links erstellen</button></div>`}
    <p class="hint" style="margin:6px 2px 2px">Enthält deine eigenen und alle gemeinsamen Termine, egal wer sie eingetragen hat. Private Termine von ${esc(USERS[S.user==='sevi'?'sie':'sevi'].name)} sind nie dabei. Teile den Link mit niemandem. Der iPhone-Kalender aktualisiert die Abos selbst (Einstellungen → Kalender → Accounts → Abrufen).</p></div>`:''}
   <div class="sgroup">Kalender</div><div class="card">
