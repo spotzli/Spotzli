@@ -411,8 +411,9 @@ async function fetchIcs(raw: string) {
   } finally { clearTimeout(t); }
 }
 
-// ---------- Spotzi als Kalender-Abo (für Apple Kalender) ----------
-const icsEsc = (s: string) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+// ---------- Spotzi als Kalender-Abo (Apple Kalender, Outlook, Google) ----------
+// Enthält NIE die privaten Termine anderer: nur eigene + gemeinsame (+ Filmen, die nur Sevi hat).
+const icsEsc = (s: string) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
 const icsDate = (d: string) => d.replace(/-/g, '');
 const icsDT = (d: string, hm: string) => icsDate(d) + 'T' + hm.replace(':', '') + '00';
 function fold(line: string) {
@@ -423,34 +424,75 @@ function fold(line: string) {
   return out.join('\r\n');
 }
 const RRULE: Record<string, string> = { daily: 'FREQ=DAILY', weekly: 'FREQ=WEEKLY', biweekly: 'FREQ=WEEKLY;INTERVAL=2', monthly: 'FREQ=MONTHLY', yearly: 'FREQ=YEARLY' };
+const FEED_CATS: Record<string, string> = { privat: 'Privat', gemeinsam: 'Gemeinsam', filmen: 'Filmen' };
+const feedCat = (ev: any) => ev.cat === 'gemeinsam' ? 'gemeinsam' : ev.cat === 'filmen' ? 'filmen' : 'privat';
+// Minuten-Versatz einer Zeitzone zu UTC an einem Zeitpunkt (z.B. Europe/Zurich im Juli = 120)
+function tzOffMin(tz: string, at: Date) {
+  const n = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(at).find((x) => x.type === 'timeZoneName')?.value || 'GMT';
+  const m = n.match(/GMT([+-])(\d{2}):?(\d{2})?/);
+  return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] || 0)) : 0;
+}
+const offStr = (min: number) => (min < 0 ? '-' : '+') + String(Math.floor(Math.abs(min) / 60)).padStart(2, '0') + String(Math.abs(min) % 60).padStart(2, '0');
+// VTIMEZONE für Outlook (das Zeiten ohne Zeitzone sonst als UTC liest). null = Zone nicht abbildbar, dann UTC-Zeiten.
+function vtimezone(tz: string): string[] | null {
+  const y = new Date().getUTCFullYear();
+  const win = tzOffMin(tz, new Date(Date.UTC(y, 0, 15))), sum = tzOffMin(tz, new Date(Date.UTC(y, 6, 15)));
+  if (win === sum) return ['BEGIN:VTIMEZONE', `TZID:${tz}`, 'BEGIN:STANDARD', 'DTSTART:19700101T000000', `TZOFFSETFROM:${offStr(win)}`, `TZOFFSETTO:${offStr(win)}`, 'END:STANDARD', 'END:VTIMEZONE'];
+  if (!tz.startsWith('Europe/') || sum <= win) return null;
+  // EU-Regel: Umstellung am letzten Sonntag im März/Oktober um 01:00 UTC
+  const hh = (m: number) => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0');
+  return ['BEGIN:VTIMEZONE', `TZID:${tz}`,
+    'BEGIN:STANDARD', `DTSTART:19701025T${hh(60 + sum)}00`, 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU', `TZOFFSETFROM:${offStr(sum)}`, `TZOFFSETTO:${offStr(win)}`, 'END:STANDARD',
+    'BEGIN:DAYLIGHT', `DTSTART:19700329T${hh(60 + win)}00`, 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU', `TZOFFSETFROM:${offStr(win)}`, `TZOFFSETTO:${offStr(sum)}`, 'END:DAYLIGHT',
+    'END:VTIMEZONE'];
+}
+// Lokale Zeit in tz -> UTC im iCal-Format (Fallback für Zonen ohne VTIMEZONE)
+function utcDT(d: string, hm: string, tz: string) {
+  const guess = new Date(`${d}T${hm}:00Z`);
+  const t = new Date(guess.getTime() - tzOffMin(tz, new Date(guess.getTime() - tzOffMin(tz, guess) * 6e4)) * 6e4);
+  return t.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+}
 async function feed(token: string) {
   if (!token || token.length < 16) return null;
-  const [pr] = await sql`select owner_id, household_id from public.items where kind = 'prefs' and not deleted and data->'prefs'->>'feedToken' = ${token} limit 1`;
+  const [pr] = await sql`select owner_id, household_id, data from public.items where kind = 'prefs' and not deleted and data->'prefs'->>'feedToken' = ${token} limit 1`;
   if (!pr) return null;
-  const [m] = await sql`select name from public.members where user_id = ${pr.owner_id} and household_id = ${pr.household_id}`;
-  const rows = await sql`select id, data, updated_at from public.items where household_id = ${pr.household_id} and kind = 'event' and not deleted and (visibility = 'shared' or owner_id = ${pr.owner_id})`;
+  const members = await sql`select user_id, name from public.members where household_id = ${pr.household_id}`;
+  const nameOf: Record<string, string> = {};
+  for (const x of members as any[]) nameOf[x.user_id] = x.name;
+  const me = nameOf[pr.owner_id] || '';
+  let tz = String(pr.data?.prefs?.tz || 'Europe/Zurich');
+  try { tzOffMin(tz, new Date()); } catch { tz = 'Europe/Zurich'; }
+  const vtz = vtimezone(tz);
+  const rows = await sql`select id, owner_id, visibility, data from public.items where household_id = ${pr.household_id} and kind = 'event' and not deleted and (visibility = 'shared' or owner_id = ${pr.owner_id})`;
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Spotzi//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    `X-WR-CALNAME:Spotzi${m?.name ? ' (' + icsEsc(m.name) + ')' : ''}`, 'X-PUBLISHED-TTL:PT30M', 'REFRESH-INTERVAL;VALUE=DURATION:PT30M'];
+  const calName = `Spotzi${me ? ' (' + me + ')' : ''}`;
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Spotzi//Spotzi Kalender//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    fold(`X-WR-CALNAME:${icsEsc(calName)}`), `X-WR-TIMEZONE:${tz}`, 'X-PUBLISHED-TTL:PT1H', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H'];
+  if (vtz) L.push(...vtz);
+  const dt = (prop: string, d: string, hm: string) => vtz ? `${prop};TZID=${tz}:${icsDT(d, hm)}` : `${prop}:${utcDT(d, hm, tz)}`;
   for (const r of rows as any[]) {
+    // doppelte Sicherung: private Termine anderer kommen nie in den Feed
+    if (r.visibility !== 'shared' && r.owner_id !== pr.owner_id) continue;
     const ev = r.data || {};
-    if (!ev.date) continue;
-    const title = ev.kind === 'bday' ? `🎂 ${ev.title}` : ev.kind === 'anniv' ? `💍 ${ev.title}` : (ev.cat === 'filmen' ? '🎬 ' : '') + ev.title;
+    if (!ev.date || !/^\d{4}-\d{2}-\d{2}$/.test(ev.date)) continue;
+    const c = feedCat(ev);
+    const sym = c === 'filmen' ? '🎬 ' : c === 'gemeinsam' ? '♥ ' : '';
+    const title = ev.kind === 'bday' ? `🎂 ${ev.title}` : ev.kind === 'anniv' ? `💍 ${ev.title}` : sym + (ev.title || 'Termin');
     L.push('BEGIN:VEVENT', `UID:${r.id}@spozli`, `DTSTAMP:${stamp}`, fold(`SUMMARY:${icsEsc(title)}`));
     const endDate = ev.endDate && ev.endDate > ev.date ? ev.endDate : ev.date;
     if (ev.allday || !ev.time) {
-      L.push(`DTSTART;VALUE=DATE:${icsDate(ev.date)}`, `DTEND;VALUE=DATE:${icsDate(addDays(endDate, 1))}`);
+      L.push(`DTSTART;VALUE=DATE:${icsDate(ev.date)}`, `DTEND;VALUE=DATE:${icsDate(addDays(endDate, 1))}`, 'TRANSP:TRANSPARENT');
     } else {
       let end = ev.end || ev.time;
-      let ed = endDate;
-      if (ed === ev.date && toMin(end) <= toMin(ev.time)) end = fromMin(Math.min(toMin(ev.time) + 60, 23 * 60 + 59));
-      L.push(`DTSTART:${icsDT(ev.date, ev.time)}`, `DTEND:${icsDT(ed, end)}`);
+      if (endDate === ev.date && toMin(end) <= toMin(ev.time)) end = fromMin(Math.min(toMin(ev.time) + 60, 23 * 60 + 59));
+      L.push(dt('DTSTART', ev.date, ev.time), dt('DTEND', endDate, end));
     }
     if (RRULE[ev.repeat]) L.push(`RRULE:${RRULE[ev.repeat]}`);
-    const cat = ev.cat === 'gemeinsam' ? 'Beide' : ev.cat === 'filmen' ? 'Filmen' : 'Privat';
-    L.push(`CATEGORIES:${cat}`);
-    if (ev.note) L.push(fold(`DESCRIPTION:${icsEsc(ev.note)}`));
-    for (const rm of (ev.rems || []) as number[]) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold(`DESCRIPTION:${icsEsc(title)}`), `TRIGGER:-PT${rm}M`, 'END:VALARM');
+    L.push(`CATEGORIES:${FEED_CATS[c]}`);
+    const by = c === 'gemeinsam' && r.owner_id !== pr.owner_id && nameOf[r.owner_id] ? `von ${nameOf[r.owner_id]}` : '';
+    const desc = [by, ev.note || ''].filter(Boolean).join('\n');
+    if (desc) L.push(fold(`DESCRIPTION:${icsEsc(desc)}`));
+    for (const rm of (ev.rems || []) as number[]) if (Number.isFinite(rm) && rm >= 0) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', fold(`DESCRIPTION:${icsEsc(title)}`), `TRIGGER:-PT${rm}M`, 'END:VALARM');
     L.push('END:VEVENT');
   }
   L.push('END:VCALENDAR');
@@ -468,7 +510,8 @@ Deno.serve(async (req) => {
     if (action === 'feed') {
       const ics = await feed(url.searchParams.get('t') || '');
       if (!ics) return new Response('Nicht gefunden', { status: 404, headers: CORS });
-      return new Response(ics, { headers: { ...CORS, 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'no-cache' } });
+      const h = { ...CORS, 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'inline; filename="spotzi.ics"', 'Cache-Control': 'no-cache, max-age=0' };
+      return new Response(req.method === 'HEAD' ? null : ics, { headers: h });
     }
     if (action === 'ics') {
       if (!(await userFromReq(req))) return json({ error: 'Bitte neu anmelden' }, 401);
