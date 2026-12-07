@@ -731,6 +731,7 @@ function openImport(){
 /* ---------- Spotzi im Apple Kalender (Abo-Link) ---------- */
 const feedHttps=c=>S.prefs.feedToken?FN_URL+'?action=feed&t='+S.prefs.feedToken+(c?'&c='+c:''):null;
 const feedUrl=c=>S.prefs.feedToken?feedHttps(c).replace(/^https:/,'webcal:'):null;
+const olUrl=(c,l,biz)=>`https://outlook.${biz?'office':'live'}.com/calendar/0/addfromweb?url=${encodeURIComponent(feedHttps(c))}&name=${encodeURIComponent('Spotzi '+l)}`;
 const feedCats=()=>[...(S.user==='sevi'&&ctx.filmen?[['filmen','Filmen 🎬','--c-film']]:[]),['privat','Privat ('+USERS[S.user].name+')',S.user==='sevi'?'--c-sevi':'--c-her'],['gemeinsam','Gemeinsam ♥','--c-both']];
 const newToken=()=>[...crypto.getRandomValues(new Uint8Array(18))].map(b=>b.toString(16).padStart(2,'0')).join('');
 function remRow(r){
@@ -1097,9 +1098,12 @@ function openSettings(){
   <div class="sgroup">Spotzi in iPhone-Kalender &amp; Outlook</div><div class="card">
    ${feedUrl()?`<div class="setting col"><span>Ein Link pro Bereich</span>
      <div class="hint" style="margin:2px 0 6px">Abonniere jeden Link einzeln und gib ihm im Kalender die passende Farbe (${S.user==='sevi'&&ctx.filmen?'Filmen orange, ':''}Privat ${S.user==='sevi'?'blau':'pink'}, Gemeinsam grün).</div>
-     ${feedCats().map(([k,l,v])=>`<div class="setting" style="padding:6px 0;gap:6px"><span class="tag" style="--cat:var(${v});font-size:14px;color:var(--ink)">${esc(l)}</span><span style="display:flex;gap:6px"><a class="today-btn" href="${esc(feedUrl(k))}">iPhone</a><button class="today-btn" data-feedcopy="${k}">Kopieren</button></span></div>`).join('')}
+     ${feedCats().map(([k,l,v])=>`<div class="setting col" style="padding:8px 0;gap:6px"><span class="tag" style="--cat:var(${v});font-size:14px;color:var(--ink)">${esc(l)}</span>
+      <div class="btns" style="flex-wrap:wrap;gap:6px"><a class="btn primary" target="_blank" rel="noopener" href="${esc(olUrl(k,l))}">In Outlook abonnieren</a><a class="btn" href="${esc(feedUrl(k))}">Im iPhone-Kalender abonnieren</a></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap"><a class="more" target="_blank" rel="noopener" href="${esc(olUrl(k,l,1))}">Outlook mit Firmen-/Schulkonto</a><button class="more" data-feedcopy="${k}">Link kopieren</button></div></div>`).join('')}
      <details class="cat" style="margin-top:6px"><summary>So geht's in Outlook</summary><ol class="hint" style="margin:6px 0 0;padding-left:20px">
-      <li>Beim gewünschten Bereich „Kopieren“ antippen.</li>
+      <li><b>Am einfachsten:</b> „In Outlook abonnieren“ antippen, bei Outlook anmelden, dann unten „Importieren“. Trotz des Namens ist das ein Abo, das sich selbst aktualisiert. Für ein Firmen- oder Schulkonto „Outlook mit Firmen-/Schulkonto“ nehmen.</li>
+      <li><b>Von Hand:</b> „Link kopieren“ antippen, dann:</li>
       <li><b>Outlook im Web / neues Outlook:</b> Kalender → „Kalender hinzufügen“ → „Aus dem Internet abonnieren“ → Link einfügen, Namen geben → „Importieren“.</li>
       <li><b>Outlook klassisch (Windows):</b> Kalender → „Kalender hinzufügen“ → „Aus dem Internet …“ → Link einfügen → OK.</li>
       <li><b>Outlook am Mac:</b> Datei → Neu → „Kalenderabonnement“ → Link einfügen.</li>
